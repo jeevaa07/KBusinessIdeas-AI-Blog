@@ -1,44 +1,90 @@
 
+import os
 import json
 import requests
+
 from config import (
-    OLLAMA_URL,
-    OLLAMA_MODEL,
     MIN_WORDS,
     MAX_WORDS,
     POST_LANGUAGE,
     AUTHOR_STYLE
 )
 
+CLOUDFLARE_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID")
+CLOUDFLARE_API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN")
 
-def _ollama(prompt: str, system: str = "", json_mode=False) -> str:
-    payload = {
-        "model": OLLAMA_MODEL,
-        "prompt": prompt,
-        "system": system,
-        "stream": False,
-        "options": {
-            "temperature": 0.3,
-            "num_ctx": 4096
-        }
+MODEL = "@cf/google/gemma-4-26b-a4b-it"
+
+
+def _cloudflare(prompt: str, system: str = "") -> str:
+
+    if not CLOUDFLARE_ACCOUNT_ID or not CLOUDFLARE_API_TOKEN:
+        raise RuntimeError(
+            "Cloudflare credentials are missing. "
+            "Check your .env file or GitHub Secrets."
+        )
+
+    url = (
+        "https://api.cloudflare.com/client/v4/accounts/"
+        f"{CLOUDFLARE_ACCOUNT_ID}/ai/run/{MODEL}"
+    )
+
+    headers = {
+        "Authorization": f"Bearer {CLOUDFLARE_API_TOKEN}",
+        "Content-Type": "application/json"
     }
 
-    if json_mode:
-        payload["format"] = "json"
+    payload = {
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": prompt}
+        ],
+        "max_tokens": 4096,
+        "temperature": 0.3
+    }
 
     try:
         response = requests.post(
-            f"{OLLAMA_URL}/api/generate",
+            url,
+            headers=headers,
             json=payload,
-            timeout=600
+            timeout=180
         )
+
         response.raise_for_status()
-        return response.json().get("response", "").strip()
+        result = response.json()
+
+        if not result.get("success"):
+            raise RuntimeError(
+                f"Cloudflare AI error: {result.get('errors')}"
+            )
+
+        output = result.get("result", {})
+
+        # Read text from Cloudflare chat completion response
+        choices = output.get("choices", [])
+
+        if not choices:
+            raise RuntimeError(
+                f"Cloudflare returned no choices: {output}"
+            )
+
+        text = (
+            choices[0]
+            .get("message", {})
+            .get("content", "")
+        )
+
+        if not isinstance(text, str) or not text.strip():
+            raise RuntimeError(
+                "Cloudflare returned an empty text response."
+            )
+
+        return text.strip()
 
     except requests.RequestException as e:
         raise RuntimeError(
-            "Could not contact Ollama. Check whether Ollama is running. "
-            f"Details: {e}"
+            f"Cloudflare AI request failed: {e}"
         )
 
 
@@ -49,8 +95,6 @@ You are a professional business blog writer.
 Write original, useful and accurate content.
 Never invent statistics, sources or guarantees.
 Return only one valid JSON object.
-Use double quotes for JSON keys and string values.
-Do not use markdown code fences.
 """
 
     prompt = f"""
@@ -70,30 +114,40 @@ Return exactly this JSON structure:
   "html": "<h2>Introduction</h2><p>Article content...</p>"
 }}
 
-HTML requirements:
-- Write a useful introduction.
+Requirements:
+- Useful introduction.
 - Use h2 and h3 headings.
 - Include practical examples.
 - Include numbered or bullet lists.
 - Include a conclusion.
 - Include 4 to 6 FAQs.
-- Do not include scripts or CSS.
+- No scripts or CSS.
 - Do not invent statistics or citations.
-- Escape quotation marks correctly inside JSON strings.
 - Return valid JSON only.
 """
 
     for attempt in range(2):
-        raw = _ollama(prompt, system, json_mode=True)
+
+        raw = _cloudflare(prompt, system)
 
         try:
-            data = json.loads(raw)
+            start = raw.find("{")
+            end = raw.rfind("}")
+
+            if start == -1 or end == -1:
+                raise ValueError("JSON object not found")
+
+            data = json.loads(raw[start:end + 1])
 
             for key in ("title", "meta_description", "html"):
-                if not isinstance(data.get(key), str) or not data[key].strip():
-                    raise ValueError(f"Missing or invalid field: {key}")
+                if (
+                    not isinstance(data.get(key), str)
+                    or not data[key].strip()
+                ):
+                    raise ValueError(f"Missing field: {key}")
 
             labels = data.get("labels", [])
+
             if not isinstance(labels, list):
                 labels = []
 
@@ -104,16 +158,13 @@ HTML requirements:
             return data
 
         except (json.JSONDecodeError, ValueError) as e:
+
             if attempt == 0:
-                prompt += """
-IMPORTANT: Your previous response was invalid.
-Return a complete valid JSON object.
-Do not add markdown or explanations.
-"""
-            else:
-                raise ValueError(
-                    f"AI JSON error after retry: {e}. Please try again."
+                prompt += (
+                    "\nReturn only a complete valid JSON object."
                 )
+            else:
+                raise ValueError(f"AI JSON error: {e}")
 
 
 def chat_with_ai(message: str, history=None) -> str:
@@ -138,4 +189,7 @@ User: {message}
 Assistant:
 """
 
-    return _ollama(prompt)
+    return _cloudflare(
+        prompt,
+        "You are a helpful business and blogging assistant."
+    )
