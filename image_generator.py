@@ -2,13 +2,16 @@
 import os
 import base64
 import re
+import uuid
 import requests
+
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 IMAGE_DIR = ROOT / "images"
 
 ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID")
+
 API_TOKEN = (
     os.getenv("CLOUDFLARE_IMAGE_API_TOKEN")
     or os.getenv("CLOUDFLARE_API_TOKEN")
@@ -27,10 +30,12 @@ def generate_image(prompt: str, filename: str = None):
     if not filename:
         safe_name = re.sub(
             r"[^a-z0-9]+", "-", prompt.lower()
-        ).strip("-")[:50]
-        filename = f"{safe_name or 'blog-image'}.png"
+        ).strip("-")[:40]
 
-    if not filename.endswith(".png"):
+        unique_id = uuid.uuid4().hex[:8]
+        filename = f"{safe_name or 'blog-image'}-{unique_id}.png"
+
+    if not filename.lower().endswith(".png"):
         filename = filename.rsplit(".", 1)[0] + ".png"
 
     url = (
@@ -52,19 +57,39 @@ def generate_image(prompt: str, filename: str = None):
         )
 
         response.raise_for_status()
-        result = response.json()
 
-        if not result.get("success"):
-            raise RuntimeError(
-                f"Cloudflare error: {result.get('errors')}"
-            )
+        content_type = response.headers.get(
+            "Content-Type", ""
+        ).lower()
 
-        image_base64 = result.get("result", {}).get("image")
+        if "application/json" in content_type:
+            result = response.json()
 
-        if not image_base64:
-            raise RuntimeError("No image returned by Cloudflare.")
+            if not result.get("success", True):
+                raise RuntimeError(
+                    f"Cloudflare error: {result.get('errors')}"
+                )
 
-        image_bytes = base64.b64decode(image_base64)
+            image_data = result.get("result")
+
+            if isinstance(image_data, dict):
+                image_data = image_data.get("image")
+
+            if not image_data:
+                image_data = result.get("image")
+
+            if not image_data or not isinstance(image_data, str):
+                raise RuntimeError(
+                    "No Base64 image found in Cloudflare response."
+                )
+
+            image_bytes = base64.b64decode(image_data)
+
+        else:
+            image_bytes = response.content
+
+        if not image_bytes:
+            raise RuntimeError("Generated image is empty.")
 
         file_path = IMAGE_DIR / filename
         file_path.write_bytes(image_bytes)
@@ -75,7 +100,8 @@ def generate_image(prompt: str, filename: str = None):
         raise RuntimeError(
             f"Cloudflare image API failed: {e}"
         ) from e
-        
+
+
 def upload_image_to_github(file_path: str) -> str:
 
     github_token = os.getenv("GITHUB_TOKEN")
@@ -116,4 +142,3 @@ def upload_image_to_github(file_path: str) -> str:
         "jeevaa07/KBusinessIdeas-AI-Blog/main/images/"
         f"{filename}"
     )
-
