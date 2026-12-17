@@ -5,11 +5,11 @@ import logging
 import argparse
 
 from zoneinfo import ZoneInfo
-from datetime import datetime
 
 import schedule
 
 from ai_writer import generate_article
+from image_generator import generate_image, upload_image_to_github
 from blogger_client import publish_post
 from storage import record_post
 from config import POST_TIMES, TIMEZONE, ROOT
@@ -60,8 +60,37 @@ def publish_daily():
 
         article = generate_article(topic)
 
-        # Safe first test: save as Blogger draft
-        draft_mode = os.getenv("BLOGGER_DRAFT", "true").lower() == "true"
+        # Generate and upload featured image
+        try:
+            image_prompt = (
+                "Professional realistic business blog featured image, "
+                "wide 16:9 composition, no text, no watermark. "
+                f"Article title: {article['title']}. Topic: {topic}."
+            )
+
+            image_path = generate_image(image_prompt)
+            image_url = upload_image_to_github(image_path)
+
+            image_html = (
+                f'<div><img src="{image_url}" '
+                f'alt="{article["title"]}" '
+                'width="1200" height="675" '
+                'style="width:100%;height:auto;" /></div>'
+            )
+
+            article["html"] = image_html + article["html"]
+
+            logging.info("Featured image uploaded: %s", image_url)
+
+        except Exception:
+            logging.exception(
+                "Image generation failed. Publishing without image."
+            )
+
+        # Check draft mode
+        draft_mode = (
+            os.getenv("BLOGGER_DRAFT", "true").lower() == "true"
+        )
 
         result = publish_post(
             article,
@@ -94,7 +123,7 @@ def main():
     parser.add_argument(
         "--once",
         action="store_true",
-        help="Generate and save one article, then exit."
+        help="Generate and publish one article, then exit."
     )
 
     args = parser.parse_args()
