@@ -1,25 +1,37 @@
 
 import os
 import base64
+import re
 import requests
 from pathlib import Path
-from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent
-load_dotenv(ROOT / ".env")
+IMAGE_DIR = ROOT / "images"
 
 ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID")
-API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN")
+API_TOKEN = (
+    os.getenv("CLOUDFLARE_IMAGE_API_TOKEN")
+    or os.getenv("CLOUDFLARE_API_TOKEN")
+)
 
 MODEL = "@cf/black-forest-labs/flux-1-schnell"
 
 
-def generate_image(prompt: str, filename: str = "blog_image.jpg"):
+def generate_image(prompt: str, filename: str = None):
 
     if not ACCOUNT_ID or not API_TOKEN:
-        raise RuntimeError(
-            "Cloudflare Account ID or API Token missing in .env"
-        )
+        raise RuntimeError("Cloudflare image credentials missing.")
+
+    IMAGE_DIR.mkdir(exist_ok=True)
+
+    if not filename:
+        safe_name = re.sub(
+            r"[^a-z0-9]+", "-", prompt.lower()
+        ).strip("-")[:50]
+        filename = f"{safe_name or 'blog-image'}.png"
+
+    if not filename.endswith(".png"):
+        filename = filename.rsplit(".", 1)[0] + ".png"
 
     url = (
         f"https://api.cloudflare.com/client/v4/accounts/"
@@ -31,45 +43,35 @@ def generate_image(prompt: str, filename: str = "blog_image.jpg"):
         "Content-Type": "application/json"
     }
 
-    payload = {
-        "prompt": prompt,
-        "steps": 4
-    }
-
     try:
         response = requests.post(
             url,
             headers=headers,
-            json=payload,
+            json={"prompt": prompt, "steps": 4},
             timeout=300
         )
-        response.raise_for_status()
 
+        response.raise_for_status()
         result = response.json()
 
-        # Cloudflare REST API response
+        if not result.get("success"):
+            raise RuntimeError(
+                f"Cloudflare error: {result.get('errors')}"
+            )
+
         image_base64 = result.get("result", {}).get("image")
 
-        # Also support a direct image field
         if not image_base64:
-            image_base64 = result.get("image")
-
-        if not image_base64:
-            raise RuntimeError(
-                f"Image missing in Cloudflare response: {str(result)[:500]}"
-            )
+            raise RuntimeError("No image returned by Cloudflare.")
 
         image_bytes = base64.b64decode(image_base64)
 
-        output_folder = ROOT / "generated_images"
-        output_folder.mkdir(exist_ok=True)
-
-        file_path = output_folder / filename
+        file_path = IMAGE_DIR / filename
         file_path.write_bytes(image_bytes)
 
         return str(file_path)
 
     except requests.RequestException as e:
         raise RuntimeError(
-            f"Cloudflare API request failed: {e}"
-        )
+            f"Cloudflare image API failed: {e}"
+        ) from e
