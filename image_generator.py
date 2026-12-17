@@ -75,3 +75,45 @@ def generate_image(prompt: str, filename: str = None):
         raise RuntimeError(
             f"Cloudflare image API failed: {e}"
         ) from e
+        
+def upload_image_to_github(file_path: str) -> str:
+
+    github_token = os.getenv("GITHUB_TOKEN")
+
+    if not github_token:
+        raise RuntimeError("GitHub token is missing.")
+
+    filename = Path(file_path).name
+    image_bytes = Path(file_path).read_bytes()
+
+    api_url = (
+        "https://api.github.com/repos/"
+        "jeevaa07/KBusinessIdeas-AI-Blog/contents/images/"
+        f"{filename}"
+    )
+
+    headers = {
+        "Authorization": f"Bearer {github_token}",
+        "Accept": "application/vnd.github+json"
+    }
+
+    payload = {
+        "message": f"Add featured image: {filename}",
+        "content": base64.b64encode(image_bytes).decode("utf-8")
+    }
+
+    response = requests.put(
+        api_url,
+        headers=headers,
+        json=payload,
+        timeout=120
+    )
+
+    response.raise_for_status()
+
+    return (
+        "https://raw.githubusercontent.com/"
+        "jeevaa07/KBusinessIdeas-AI-Blog/main/images/"
+        f"{filename}"
+    )
+
