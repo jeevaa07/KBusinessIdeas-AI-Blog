@@ -3,13 +3,17 @@ import os
 import time
 import logging
 import argparse
+import html
 
 from zoneinfo import ZoneInfo
 
 import schedule
 
 from ai_writer import generate_article
-from image_generator import generate_image, upload_image_to_github
+from image_generator import (
+    generate_featured_image,
+    upload_image_to_github
+)
 from blogger_client import publish_post
 from storage import record_post
 from config import POST_TIMES, TIMEZONE, ROOT
@@ -37,7 +41,9 @@ def next_topic():
         raise RuntimeError("Add article topics to topics.txt")
 
     try:
-        index = int(STATE_FILE.read_text(encoding="utf-8").strip())
+        index = int(
+            STATE_FILE.read_text(encoding="utf-8").strip()
+        )
     except Exception:
         index = 0
 
@@ -51,43 +57,60 @@ def next_topic():
     return topic
 
 
+def add_featured_image(article, topic):
+
+    image_path = generate_featured_image(topic)
+
+    if not image_path:
+        logging.info("Image skipped for topic: %s", topic)
+        return article
+
+    image_url = upload_image_to_github(image_path)
+
+    title = html.escape(
+        str(article.get("title", topic)),
+        quote=True
+    )
+
+    image_html = (
+        f'<div class="featured-image">'
+        f'<img src="{image_url}" '
+        f'alt="{title}" '
+        f'width="1200" height="675" '
+        f'style="width:100%;height:auto;" />'
+        f'</div>'
+    )
+
+    article["html"] = (
+        image_html + article.get("html", "")
+    )
+
+    logging.info("Featured image uploaded: %s", image_url)
+
+    return article
+
+
 def publish_daily():
 
     try:
         topic = next_topic()
 
-        logging.info("Generating article for topic: %s", topic)
+        logging.info(
+            "Generating article for topic: %s",
+            topic
+        )
 
         article = generate_article(topic)
 
-        # Generate and upload featured image
+        # Generate images only for important topics
         try:
-            image_prompt = (
-                "Professional realistic business blog featured image, "
-                "wide 16:9 composition, no text, no watermark. "
-                f"Article title: {article['title']}. Topic: {topic}."
-            )
-
-            image_path = generate_image(image_prompt)
-            image_url = upload_image_to_github(image_path)
-
-            image_html = (
-                f'<div><img src="{image_url}" '
-                f'alt="{article["title"]}" '
-                'width="1200" height="675" '
-                'style="width:100%;height:auto;" /></div>'
-            )
-
-            article["html"] = image_html + article["html"]
-
-            logging.info("Featured image uploaded: %s", image_url)
+            article = add_featured_image(article, topic)
 
         except Exception:
             logging.exception(
                 "Image generation failed. Publishing without image."
             )
 
-        # Check draft mode
         draft_mode = (
             os.getenv("BLOGGER_DRAFT", "true").lower() == "true"
         )
