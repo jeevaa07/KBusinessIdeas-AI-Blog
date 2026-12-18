@@ -20,6 +20,75 @@ API_TOKEN = (
 MODEL = "@cf/black-forest-labs/flux-1-schnell"
 
 
+# Important topics only
+IMPORTANT_TOPICS = {
+    "business": [
+        "business idea", "small business", "startup",
+        "entrepreneur", "business plan", "home business"
+    ],
+    "online_business": [
+        "make money online", "online business",
+        "freelancing", "affiliate marketing",
+        "dropshipping", "ecommerce", "e-commerce"
+    ],
+    "finance": [
+        "personal finance", "money management",
+        "financial freedom", "passive income",
+        "saving money", "budgeting"
+    ],
+    "investing": [
+        "stock market", "investing", "investment",
+        "mutual fund", "sip", "stocks", "trading"
+    ],
+    "marketing": [
+        "digital marketing", "seo", "content marketing",
+        "social media marketing", "email marketing",
+        "online advertising"
+    ],
+    "technology": [
+        "artificial intelligence", "ai tools",
+        "technology trends", "automation",
+        "online tools"
+    ],
+    "insurance": [
+        "insurance", "life insurance",
+        "health insurance", "business insurance"
+    ]
+}
+
+
+def get_image_category(topic: str):
+    topic_lower = topic.lower()
+
+    for category, keywords in IMPORTANT_TOPICS.items():
+        if any(keyword in topic_lower for keyword in keywords):
+            return category
+
+    return None
+
+
+def create_image_prompt(topic: str, category: str):
+    return f"""
+Create a professional, realistic featured image for a business
+and finance blog article.
+
+Article topic: {topic}
+
+Category: {category}
+
+Requirements:
+- Image must visually match the exact article topic.
+- Professional editorial photography style.
+- Modern, clean and premium appearance.
+- Realistic objects and environment.
+- Balanced composition.
+- Suitable for a business website.
+- Wide landscape 16:9 composition.
+- High quality and visually attractive.
+- No text, no letters, no watermark, no logo.
+"""
+
+
 def generate_image(prompt: str, filename: str = None):
 
     if not ACCOUNT_ID or not API_TOKEN:
@@ -32,8 +101,7 @@ def generate_image(prompt: str, filename: str = None):
             r"[^a-z0-9]+", "-", prompt.lower()
         ).strip("-")[:40]
 
-        unique_id = uuid.uuid4().hex[:8]
-        filename = f"{safe_name or 'blog-image'}-{unique_id}.png"
+        filename = f"{safe_name}-{uuid.uuid4().hex[:8]}.png"
 
     if not filename.lower().endswith(".png"):
         filename = filename.rsplit(".", 1)[0] + ".png"
@@ -79,9 +147,7 @@ def generate_image(prompt: str, filename: str = None):
                 image_data = result.get("image")
 
             if not image_data or not isinstance(image_data, str):
-                raise RuntimeError(
-                    "No Base64 image found in Cloudflare response."
-                )
+                raise RuntimeError("No Base64 image found.")
 
             image_bytes = base64.b64decode(image_data)
 
@@ -102,7 +168,22 @@ def generate_image(prompt: str, filename: str = None):
         ) from e
 
 
-def upload_image_to_github(file_path: str) -> str:
+def generate_featured_image(topic: str):
+
+    category = get_image_category(topic)
+
+    if not category:
+        print(f"Image skipped: {topic}")
+        return None
+
+    prompt = create_image_prompt(topic, category)
+
+    print(f"Generating image for: {topic}")
+
+    return generate_image(prompt)
+
+
+def upload_image_to_github(file_path: str):
 
     github_token = os.getenv("GITHUB_TOKEN")
 
