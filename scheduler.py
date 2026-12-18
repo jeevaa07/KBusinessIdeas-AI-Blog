@@ -15,7 +15,7 @@ from image_generator import (
     upload_image_to_github
 )
 from blogger_client import publish_post
-from storage import record_post
+from storage import record_post, is_duplicate_topic
 from config import POST_TIMES, TIMEZONE, ROOT
 
 
@@ -47,14 +47,23 @@ def next_topic():
     except Exception:
         index = 0
 
-    topic = topics[index % len(topics)]
+    # Find next topic that has not already been recorded
+    for offset in range(len(topics)):
+        topic = topics[(index + offset) % len(topics)]
 
-    STATE_FILE.write_text(
-        str(index + 1),
-        encoding="utf-8"
+        if not is_duplicate_topic(topic):
+            next_index = (index + offset + 1) % len(topics)
+
+            STATE_FILE.write_text(
+                str(next_index),
+                encoding="utf-8"
+            )
+
+            return topic
+
+    raise RuntimeError(
+        "All topics have already been used. Add new topics to topics.txt."
     )
-
-    return topic
 
 
 def add_featured_image(article, topic):
@@ -102,7 +111,6 @@ def publish_daily():
 
         article = generate_article(topic)
 
-        # Generate images only for important topics
         try:
             article = add_featured_image(article, topic)
 
