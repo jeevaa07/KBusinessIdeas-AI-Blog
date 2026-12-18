@@ -52,5 +52,8 @@ jobs:
           git add topic_index.txt
           git diff --cached --quiet || git commit -m "Update automatic blog topic index"
 
+          # Remove local copies; images are already uploaded through GitHub API
+          find images -maxdepth 1 -type f -name "*.png" -delete
+
           git pull --rebase origin main
           git push origin main
